@@ -72,23 +72,48 @@ Browser ──► frontend:80 (Nginx)
 
 ### Mốc 3 — Triển khai trên Windows
 
-- Môi trường: Windows, Docker Desktop (WSL2 backend).
-- *(Cập nhật kết quả chạy thực tế sau khi bật Docker Desktop)*
+- **Môi trường:** Windows, Docker Desktop (Server `29.10.1`, Docker Compose `v5.8.1`, `x86_64`, WSL2 backend).
+- **Kích thước Docker images sau build:**
+  - `btl-frontend:latest`: `102MB` (multi-stage Node 20 → Nginx Alpine)
+  - `btl-backend:latest`: `205MB` (Node 20 Alpine)
+  - `btl-auth-service:latest`: `205MB` (Node 20 Alpine)
+- **Kết quả kiểm thử thực tế qua `docker compose up -d --build --wait`:**
+  - Cả 3 container đều đạt trạng thái `(healthy)`: `vimaru-auth-service` (`5000`), `vimaru-backend` (`4000`), `vimaru-frontend` (`3000`).
+  - Direct healthchecks: `/api/health` trên port `5000` và `4000` đều trả về `{"status":"ok",...}`.
+  - Frontend SPA & Health (port `3000`): `/` → HTTP `200`, `/tin-tuc` → HTTP `200`, `/healthz` → `ok (text/plain)`.
+  - Reverse proxy qua port `3000`:
+    - `GET /api/pages` → keys `school, faculties, institutes`
+    - `GET /api/news?limit=10` → `total: 4`
+    - `POST /api/auth/login` → cấp JWT hợp lệ (`expiresIn=2h`)
+    - `POST /api/news` (không token) → bị chặn HTTP `401`
+    - `POST` (`id=5`) → `PUT` (`DockerTestUpdated`) → `DELETE` (`id=5`) kèm JWT → thành công (xác nhận chung `JWT_SECRET` và quyền ghi vào volume `backend_data` dưới user non-root `node`).
 - **Ảnh chụp minh chứng:** *(Chèn ảnh `docker compose up -d --build`, `docker compose ps`, giao diện web trên trình duyệt Windows)*
 
 ### Mốc 4 — Triển khai trên Linux (WSL2 Debian)
 
-- Môi trường: WSL2 Debian 2.
-- *(Cập nhật kết quả chạy thực tế và đối chiếu với Mốc 3)*
+- **Môi trường:** WSL2 Debian (Version 2).
+- **Trạng thái kiểm tra:** Docker CLI trong WSL2 đã trỏ tới binary của Docker Desktop, nhưng chưa bật WSL Integration cho distro `Debian` (`The command 'docker' could not be found in this WSL 2 distro`).
+- **Cách kích hoạt để hoàn tất kiểm thử & chụp minh chứng Mốc 4:**
+  1. Mở **Docker Desktop → Settings → Resources → WSL Integration**.
+  2. Bật công tắc cho **Debian** rồi bấm **Apply & Restart**.
+  3. Mở terminal WSL2 Debian và chạy:
+     ```bash
+     cd /mnt/c/Users/blabl/Downloads/BTL
+     docker compose up -d --build --wait
+     docker compose ps
+     curl -sf http://127.0.0.1:3000/healthz
+     curl -sf http://127.0.0.1:3000/api/health
+     ```
 
 #### Bảng đối chiếu Mốc 3 (Windows) và Mốc 4 (Linux)
 
 | Tiêu chí | Windows (Mốc 3) | Linux / WSL2 (Mốc 4) | Ghi chú khác biệt |
 | --- | --- | --- | --- |
 | Đường dẫn & line ending | `C:\...`, dễ dính `CRLF` nếu cấu hình git chưa chuẩn | `/mnt/c/...` hoặc `~/...`, chuẩn `LF` | Script shell (`.sh`) có thể lỗi nếu bị CRLF |
+| Kích hoạt Docker | Docker Desktop mặc định kết nối `desktop-linux` pipe | Cần bật **WSL Integration** cho distro `Debian` (hoặc cài Docker Engine riêng) | Phát hiện thực tế khi kiểm thử trên máy |
 | Phân quyền file / volume | Không gặp lỗi UID/GID khi mount từ Windows | Chặt chẽ về UID/GID Linux | Đã khắc phục bằng named volume `backend_data` và `COPY --chown=node:node` |
 | Bind mount performance | Chậm hơn nếu source nằm trên ổ NTFS truy cập qua WSL2 | Nhanh hơn khi đặt repo trong filesystem Linux (`~`) | — |
-| Kết quả chạy & API | *(Điền kết quả thực tế)* | *(Điền kết quả thực tế)* | Hoạt động đồng nhất nhờ đóng gói Docker |
+| Kết quả chạy & API | PASS toàn bộ (3/3 healthy, proxy + JWT CRUD OK) | *(Điền kết quả sau khi bật WSL Integration)* | Hoạt động đồng nhất nhờ đóng gói Docker |
 
 - **Ảnh chụp minh chứng:** *(Chèn ảnh terminal WSL2 chạy `docker compose ps` + kết quả curl)*
 
@@ -119,5 +144,13 @@ Browser ──► frontend:80 (Nginx)
    - *Vấn đề:* Khi kiểm tra bằng `http://127.0.0.1:3000/`, `vite preview` không kết nối được do bind mặc định trên host localhost/IPv6 và port mặc định `4173`.
    - *Khắc phục:* Truyền rõ cờ `--host 127.0.0.1 --port 3000 --strictPort` khi test ở Mốc 0.
 
-4. **Hiển thị ảnh thumbnail tin tức (lưu ý từ mã nguồn gốc):**
+4. **Nginx trả sai `Content-Type` cho `/healthz`:**
+   - *Vấn đề:* Dùng `add_header Content-Type text/plain;` kết hợp `return 200 "ok\n";` khiến Nginx vẫn gửi header mặc định `application/octet-stream` (PowerShell đọc thành mảng byte).
+   - *Khắc phục:* Thay bằng `default_type text/plain;` trong `location = /healthz` của `frontend/nginx.conf`.
+
+5. **WSL2 Debian chưa bật Docker Desktop WSL Integration:**
+   - *Vấn đề:* Khi gọi `docker compose` bên trong WSL2 Debian, báo lỗi `The command 'docker' could not be found in this WSL 2 distro`.
+   - *Khắc phục:* Bật tùy chọn **Docker Desktop → Settings → Resources → WSL Integration → Debian**.
+
+6. **Hiển thị ảnh thumbnail tin tức (lưu ý từ mã nguồn gốc):**
    - *Ghi nhận:* `backend/data/news.json` trỏ đến đường dẫn `/images/news/*.jpg`, nhưng mã nguồn gốc không có thư mục `frontend/public/images/news/`. Tuân thủ yêu cầu đề bài ("không viết thêm tính năng nghiệp vụ"), nhóm giữ nguyên mã nguồn dữ liệu gốc và ghi nhận đây không phải lỗi triển khai.
