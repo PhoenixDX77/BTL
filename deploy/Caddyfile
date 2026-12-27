@@ -1,0 +1,34 @@
+# Caddy tự động cấp và gia hạn chứng chỉ HTTPS (Let's Encrypt) cho tên miền thật.
+# Chạy kèm: docker compose -f docker-compose.yml -f deploy/docker-compose.prod.yml up -d --build
+# Yêu cầu: biến DOMAIN trong file .env đã trỏ DNS A record về IP public của VPS.
+
+{$DOMAIN} {
+    encode gzip zstd
+
+    # API xác thực -> auth-service
+    handle /api/auth/* {
+        reverse_proxy auth-service:5000
+    }
+
+    # API dữ liệu -> backend
+    handle /api/* {
+        reverse_proxy backend:4000
+    }
+
+    # Giao diện React SPA -> frontend (Nginx)
+    handle {
+        reverse_proxy frontend:80
+    }
+
+    # Security headers cơ bản
+    header {
+        X-Content-Type-Options nosniff
+        X-Frame-Options SAMEORIGIN
+        Referrer-Policy strict-origin-when-cross-origin
+    }
+
+    log {
+        output stdout
+        format json
+    }
+}

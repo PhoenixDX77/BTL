@@ -1,0 +1,32 @@
+# Overlay giám sát và xem log tập trung (điểm cộng DevOps).
+# Cách chạy:
+#   docker compose -f docker-compose.yml -f deploy/docker-compose.monitoring.yml up -d
+# Truy cập:
+#   - Dozzle (xem log real-time): http://localhost:8080
+#   - Uptime Kuma (giám sát health/uptime): http://localhost:3001
+
+services:
+  dozzle:
+    image: amir20/dozzle:latest
+    container_name: vimaru-dozzle
+    restart: unless-stopped
+    ports:
+      - "${DOZZLE_PORT:-8080}:8080"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - vimaru-net
+
+  uptime-kuma:
+    image: louislam/uptime-kuma:1
+    container_name: vimaru-uptime-kuma
+    restart: unless-stopped
+    ports:
+      - "${KUMA_PORT:-3001}:3001"
+    volumes:
+      - uptime_kuma_data:/app/data
+    networks:
+      - vimaru-net
+
+volumes:
+  uptime_kuma_data:
